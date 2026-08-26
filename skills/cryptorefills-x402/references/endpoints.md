@@ -7,11 +7,12 @@ The same REST contract is served from two hosts. Pick by rail:
 | `https://x402.cryptorefills.com` | Base | Yes — set `X-Preferred-Network: solana` to opt into Solana | Backward-compatible with EVM-only agents that don't send the header |
 | `https://solana.x402.cryptorefills.com` | Solana | No — Solana only | `X-Preferred-Network` must be omitted or `solana`; any other value returns `400 invalid_network_for_host`. Used by registries that demand a Solana 402 challenge by default (e.g. pay-skills). |
 
-Manifests:
-- `https://x402.cryptorefills.com/.well-known/x402.json` — multi-rail
-- `https://solana.x402.cryptorefills.com/.well-known/x402.json` — Solana-only
+Discovery endpoints (per host):
+- `/.well-known/x402.json` — manifest; includes an `attestation` block (`header`, `alg`, `claims`, `keys[]`, `jwks_uri`, `verify`)
+- `/.well-known/x402-jwks.json` — JWKS with the public keys that verify `X-Payment-Required-Signature` (`Cache-Control: max-age=3600`; identical on both hosts)
+- `/openapi.json` — OpenAPI 3.1 description
 
-When verifying `payTo` against a manifest, always read the manifest **at the same host** you sent Phase 1 to — the two hosts publish different deposit wallets.
+Always read the manifest / JWKS **at the same host** you sent Phase 1 to: the attestation's `iss` claim must equal that origin, and `jwks_uri` must be same-origin. Manifests do **not** publish deposit wallets — `payTo` is minted per session and authenticated only by the signature.
 
 ## GET /v1/brands
 
@@ -114,6 +115,7 @@ Send order without `PAYMENT-SIGNATURE` header.
 |---|---|
 | `PAYMENT-REQUIRED` | base64url-encoded JSON. See `protocol.md` for per-rail shape. |
 | `X-Session-Id` | UUID. **Echo this on Phase 2 — required for Solana, optional for Base.** |
+| `X-Payment-Required-Signature` | JWS (ES256) attesting the 402: `iss`, `iat`, `exp`, `sid`, `pr_sha256`, `pay_to`, `network`. **Verify before signing; reject the 402 if absent.** See `protocol.md` → *Verifying the 402 attestation*. |
 
 ### Phase 2: Submit Payment
 

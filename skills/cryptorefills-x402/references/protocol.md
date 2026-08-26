@@ -19,8 +19,10 @@ Client                              Server
   │  HTTP 402                         │
   │  + PAYMENT-REQUIRED               │
   │  + X-Session-Id                   │
+  │  + X-Payment-Required-Signature   │
   │←──────────────────────────────────│
   │                                   │
+  │  [verify attestation — else stop] │
   │  [decode requirements]            │
   │  [sign — EIP-712 or partial-sign] │
   │                                   │
@@ -35,7 +37,7 @@ Client                              Server
   │←──────────────────────────────────│
 ```
 
-**Phase 1**: Send an order request. Optionally include `X-Preferred-Network: solana` to settle on Solana (otherwise the gateway picks Base, or Solana if reached on `solana.x402.cryptorefills.com`). Server responds with 402, payment requirements, and an `X-Session-Id` UUID.
+**Phase 1**: Send an order request. Optionally include `X-Preferred-Network: solana` to settle on Solana (otherwise the gateway picks Base, or Solana if reached on `solana.x402.cryptorefills.com`). Server responds with 402, payment requirements, an `X-Session-Id` UUID, and an `X-Payment-Required-Signature` attestation. **Verify the attestation before doing anything with `payTo`** — see [Verifying the 402 attestation](#verifying-the-402-attestation).
 
 **Phase 2**: Sign per-rail, then re-send the same body with `PAYMENT-SIGNATURE`. Echo `X-Session-Id` from the Phase 1 response — required on Solana, optional on Base.
 
@@ -47,6 +49,7 @@ Client                              Server
 | `X-Session-Id` | response | 1 | Always emitted | UUID; the gateway's session key. |
 | `X-Session-Id` | request | 2 | Required for Solana, optional for Base | Echo verbatim from Phase 1. Base falls back to `authorization.to` lookup. |
 | `PAYMENT-REQUIRED` | response | 1 | Always on 402 | base64url-encoded JSON of payment requirements. |
+| `X-Payment-Required-Signature` | response | 1 | Always on 402 | JWS compact serialization (ES256) signed by the gateway, binding `PAYMENT-REQUIRED` + `X-Session-Id` to the origin. **Absent or invalid → reject the 402.** |
 | `PAYMENT-SIGNATURE` | request | 2 | Yes | base64url-encoded JSON wrapping the per-rail signed payload. |
 
 ## PAYMENT-REQUIRED Header
@@ -262,9 +265,8 @@ The 60-second blockhash window is short. Don't insert any user prompts between P
 ## Security Considerations
 
 - **Verify amount**: check `maxAmountRequired` against your spending limit before signing.
-- **Verify `payTo`**:
-  - On Base: confirm the destination is associated with Cryptorefills (cross-check the manifest at `/.well-known/x402.json` on the host you sent Phase 1 to).
-  - On Solana: confirm `payTo` is an OWNER pubkey, not an ATA. The correct destination is `getAssociatedTokenAddress(mint, payTo)` — the ATA derived from `payTo` treated as the owner. Signing a transfer to `payTo` directly (treating it as an ATA) is wrong and the funds will land in the wrong account.
+- **Verify `payTo`** — via the attestation, on both rails: `payTo` must equal the `pay_to` claim of a valid `X-Payment-Required-Signature` whose `iss` is the origin you used (see [Verifying the 402 attestation](#verifying-the-402-attestation)). The manifest does not list deposit wallets; the signature is the only authentication of `payTo` beyond TLS.
+  - On Solana, additionally: confirm `payTo` is an OWNER pubkey, not an ATA. The correct destination is `getAssociatedTokenAddress(mint, payTo)` — the ATA derived from `payTo` treated as the owner. Signing a transfer to `payTo` directly (treating it as an ATA) is wrong and the funds will land in the wrong account.
 - **Verify `extra.feePayer` (Solana)**: must match the CDP-published value. A wrong feePayer means CDP refuses to settle.
 - **Nonce uniqueness (Base)**: never reuse a nonce — cryptographically random per transaction.
 - **Blockhash freshness (Solana)**: re-fetch the blockhash immediately before partial-signing, never reuse.
@@ -272,3 +274,60 @@ The 60-second blockhash window is short. Don't insert any user prompts between P
 - **Domain verification (Base)**: EIP-712 domain must match USDC on Base (chain 8453).
 - **Wallet isolation**: dedicated wallet, limited balance per rail.
 - **No rail mixing**: a session is pinned to the rail chosen in Phase 1. Don't try to switch rails on Phase 2 — the session ID won't match and the signature is rejected.
+
+### Verifying the 402 attestation
+
+`payTo` is a fresh deposit wallet per session, so no allowlist can tell you it belongs to Cryptorefills. The gateway therefore signs every 402: `X-Payment-Required-Signature` is a JWS compact serialization (RFC 7515) carrying JWT claims, `alg` **`ES256`** only, `kid` = RFC 7638 thumbprint of the signing key. Verification is offline — you already hold everything the token binds.
+
+Keys are published in the manifest (`/.well-known/x402.json` → `attestation.keys`) and at `attestation.jwks_uri` (`/.well-known/x402-jwks.json`, **same origin** as the manifest — reject a `jwks_uri` on any other origin). Cache ≤ 1 h; on an unknown `kid` re-fetch once, then fail.
+
+| Claim | Must equal |
+|---|---|
+| `iss` | The origin you sent Phase 1 to (`https://x402.cryptorefills.com` or `https://solana.x402.cryptorefills.com`) |
+| `sid` | The `X-Session-Id` response header |
+| `pr_sha256` | `base64url(sha256(PAYMENT-REQUIRED header value, ASCII, exactly as received))` — hash the header **string**, never re-serialised JSON |
+| `pay_to` | Decoded `accepts[0].payTo` |
+| `network` | Decoded `accepts[0].network` (CAIP-2) |
+| `exp` | `> now − 60 s` (equals the 402's `expiresAt`) |
+| `iat` | `≤ now + 60 s` |
+
+Procedure (normative — an agent moving real funds MUST do all of it before signing):
+
+1. Talk to the origin directly over TLS with strict certificate validation; no intercepting proxy. Phase 2 goes to the same origin.
+2. Load the manifest from that origin. If it has an `attestation` block, load keys from `attestation.keys` or `attestation.jwks_uri` (same-origin only).
+3. Read `X-Payment-Required-Signature`. **Missing while the manifest advertises attestation → reject.**
+4. Verify the JWS with the key selected by `kid`; accept `alg=ES256` only.
+5. Check `iss`, `exp`, `iat`; 6. `sid`; 7. `pr_sha256`; 8. `pay_to` / `network` — per the table.
+9. Only then apply your spend checks (`asset`, `maxAmountRequired ≤ budget`, `expiresAt`) and sign with `to = payTo` (Base) or the ATA derived from `payTo` (Solana).
+
+Reference implementation (Node, [`jose`](https://www.npmjs.com/package/jose)):
+
+```js
+import { createHash } from 'node:crypto';
+import { createRemoteJWKSet, jwtVerify } from 'jose';
+
+const ORIGIN = 'https://x402.cryptorefills.com';           // or https://solana.x402.cryptorefills.com
+const jwks = createRemoteJWKSet(new URL(`${ORIGIN}/.well-known/x402-jwks.json`), { cooldownDuration: 3_600_000 });
+
+export async function verify402(res /* fetch Response, status 402 */) {
+  const pr  = res.headers.get('payment-required');
+  const sid = res.headers.get('x-session-id');
+  const jws = res.headers.get('x-payment-required-signature');
+  if (!pr || !sid || !jws) throw new Error('402 missing PAYMENT-REQUIRED / X-Session-Id / X-Payment-Required-Signature');
+
+  const { payload } = await jwtVerify(jws, jwks, { issuer: ORIGIN, algorithms: ['ES256'], clockTolerance: 60 });
+
+  const prSha = createHash('sha256').update(pr, 'ascii').digest('base64url');
+  if (payload.sid !== sid)          throw new Error('sid mismatch');
+  if (payload.pr_sha256 !== prSha)  throw new Error('PAYMENT-REQUIRED hash mismatch (tampered?)');
+
+  const decoded = JSON.parse(Buffer.from(pr, 'base64url').toString('utf8'));
+  const a = decoded.accepts[0];
+  if (a.payTo !== payload.pay_to || a.network !== payload.network) throw new Error('claim/header mismatch');
+  return { payTo: a.payTo, network: a.network, amount: a.maxAmountRequired, asset: a.asset, expiresAt: decoded.expiresAt };
+}
+```
+
+Python: `PyJWT` (`jwt.decode(jws, key, algorithms=["ES256"], issuer=ORIGIN)` with a `PyJWKClient` on the JWKS URL) plus the same three string comparisons. Any JOSE library works — the only non-standard step is hashing the raw header string.
+
+What this proves: the 402 was produced by the Cryptorefills gateway for *this* session on *this* origin and has not been altered in transit (TLS interception, compromised edge/CDN, clone host swapping `payTo`). What it cannot prove: that the gateway itself was not compromised — no client-side check can.
