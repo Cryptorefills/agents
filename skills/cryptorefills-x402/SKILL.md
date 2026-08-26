@@ -4,7 +4,7 @@ description: "Autonomous agent commerce — buy gift cards, top up phones, get e
 compatibility: "Requires (1) HTTP client and (2) ONE of: (a) Ethereum wallet with USDC on Base (chain 8453) and EIP-712 signing for EIP-3009 transferWithAuthorization, or (b) Solana keypair with USDC SPL on mainnet, a Solana RPC for fresh blockhash, and the ability to build and partial-sign a v0 VersionedTransaction (@solana/web3.js + @solana/spl-token shape). No account or API key needed. No native gas needed on either rail."
 metadata:
   author: cryptorefills
-  version: "1.3.0"
+  version: "1.4.0"
   homepage: "https://www.cryptorefills.com"
   repository: "https://github.com/cryptorefills/agents"
 ---
@@ -70,7 +70,7 @@ Autonomous agents spending real money require strict controls:
 - **Never log, expose, or share the wallet's private key / secret** — use environment variables or a secret manager.
 - **Log every transaction**: `order_id`, product, amount, wallet address, rail, tx signature/hash.
 - **Never sign for more** than `maxAmountRequired` in the 402 response.
-- **Validate `payTo`** against the manifest at `/.well-known/x402.json` **on the same host** you sent Phase 1 to (the multi-rail host and the Solana-only host publish different deposit wallets).
+- **Authenticate the 402 before signing anything.** `payTo` is a per-session deposit wallet — the manifest does *not* list deposit wallets, so an allowlist is impossible. Instead every 402 carries `X-Payment-Required-Signature`, a JWS (ES256) signed by the gateway. Verify it with the keys from the manifest's `attestation.keys` / `attestation.jwks_uri` (same origin as the manifest) and require: `iss` == the origin you POSTed to, `sid` == the `X-Session-Id` header, `pr_sha256` == base64url(sha256(`PAYMENT-REQUIRED` header value exactly as received)), `pay_to`/`network` == the decoded `accepts[0]` values, `exp` in the future. **If the header is absent or any check fails, reject the 402 and do not sign.** Full recipe + `verify402()` snippet: `references/protocol.md` → *Verifying the 402 attestation*.
 
 Solana-specific:
 - **`payTo` is the OWNER pubkey, NEVER an ATA.** Derive the recipient ATA from `(payTo, mint)`. Signing a transfer treating `payTo` as an ATA will fail.
@@ -84,7 +84,7 @@ General:
 - Digital goods are non-refundable once delivered.
 - Terms: https://www.cryptorefills.com/terms/
 
-Manifests are served at `/.well-known/x402.json` on each host (multi-rail and Solana-only publish different deposit wallets — verify against the host you actually used).
+Manifests are served at `/.well-known/x402.json` on each host and carry an `attestation` block (signing keys, `jwks_uri`, verify procedure). Read the manifest **at the same host** you used for Phase 1 — the attestation's `iss` must equal that origin, and `jwks_uri` must be same-origin with it.
 
 **Always send Phase 2 to the same host as Phase 1.** The session backing `X-Session-Id` is host-affine; cross-host POST risks a session lookup miss.
 
@@ -93,7 +93,8 @@ Manifests are served at `/.well-known/x402.json` on each host (multi-rail and So
 ```
 GET  /v1/brands          → discover brands
 GET  /v1/catalog         → get products and prices
-POST /v1/orders          → 402 + PAYMENT-REQUIRED + X-Session-Id
+POST /v1/orders          → 402 + PAYMENT-REQUIRED + X-Session-Id + X-Payment-Required-Signature
+   ↓ verify the attestation (JWS) — reject the 402 if it is missing or invalid
    ↓ sign (EIP-712 for Base, partial-sign v0 tx for Solana)
 POST /v1/orders          → submit with PAYMENT-SIGNATURE [+ X-Session-Id] → 200
 GET  /v1/orders/{id}     → poll until delivered
@@ -148,7 +149,7 @@ curl -X POST https://x402.cryptorefills.com/v1/orders \
       "product_value": 25
     }]
   }'
-# → HTTP 402 with PAYMENT-REQUIRED and X-Session-Id headers
+# → HTTP 402 with PAYMENT-REQUIRED, X-Session-Id and X-Payment-Required-Signature headers
 ```
 
 **Solana (header opt-in):**
@@ -170,9 +171,10 @@ curl -X POST https://solana.x402.cryptorefills.com/v1/orders \
 
 `product_value` is required for range products; omit for fixed-denomination products. Optional: add `"callback_url": "https://..."` for webhook delivery notifications instead of polling.
 
-**Capture two response headers**:
+**Capture three response headers**:
 - `PAYMENT-REQUIRED` — base64url-encoded JSON of payment requirements (per-rail shape below).
 - `X-Session-Id` — UUID. **Echo on Phase 2** (required for Solana, optional for Base).
+- `X-Payment-Required-Signature` — JWS attesting the two headers above (`iss`, `sid`, `pr_sha256`, `pay_to`, `network`, `exp`). **Verify before signing** — see `references/protocol.md`. Treat a missing header as a failed 402.
 
 #### PAYMENT-REQUIRED — Base example
 
@@ -339,6 +341,7 @@ curl -i -X POST https://x402.cryptorefills.com/v1/orders \
 #   → HTTP/1.1 402
 #      X-Session-Id: 3f9c1a8b-...           ← capture, echo on Phase 2
 #      PAYMENT-REQUIRED: <base64url JSON>   ← decode for accepts[0]
+#      X-Payment-Required-Signature: <JWS>  ← verify first (protocol.md → Verifying the 402 attestation)
 #
 #   accepts[0] decoded:
 #     network:           solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp
@@ -443,6 +446,7 @@ If switching between x402 and MCP skills, note these field name differences:
 - **Outer encoding**: `PAYMENT-SIGNATURE` outer wrapper is **base64url** for both rails (matches the gateway's decoder).
 - **No rail mixing**: a session is pinned to the rail chosen on Phase 1. Don't try to switch rails on Phase 2.
 - **Same-host Phase 2**: POST Phase 2 to the same host you used for Phase 1. Sessions are host-affine.
+- **Unsigned 402**: a 402 without `X-Payment-Required-Signature`, or whose signature fails any check, must be rejected — never fall back to "the TLS connection looked fine". Hash the `PAYMENT-REQUIRED` header string as received; do not re-serialise the decoded JSON.
 
 ### Base
 
@@ -470,6 +474,6 @@ Load references only when you need deeper detail than what's in this skill file.
 
 | File | Load when... | Content |
 |------|-------------|---------|
-| `references/protocol.md` | You need the exact signing recipe — EIP-712 domain/types for Base, or the full `VersionedTransaction` build for Solana | Two-phase flow, headers, per-rail PAYMENT-REQUIRED shape, Base EIP-712 / EIP-3009 detail, Solana 3-instruction recipe |
+| `references/protocol.md` | You need the exact signing recipe — EIP-712 domain/types for Base, or the full `VersionedTransaction` build for Solana — or the 402 attestation verifier | Two-phase flow, headers, per-rail PAYMENT-REQUIRED shape, `X-Payment-Required-Signature` verification (`verify402`), Base EIP-712 / EIP-3009 detail, Solana 3-instruction recipe |
 | `references/endpoints.md` | You need exact request/response schemas for an API call | REST API reference, Hosts table, full headers list, error-response codes |
 | `references/troubleshooting.md` | A request fails or returns an unexpected status | Per-rail error catalogue and recovery patterns |

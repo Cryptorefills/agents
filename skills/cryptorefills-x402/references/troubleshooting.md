@@ -4,6 +4,21 @@ Error handling and recovery for x402 autonomous purchases. Organized by category
 
 ## Signature Errors
 
+### 402 Attestation Rejected
+
+Failures while verifying `X-Payment-Required-Signature` (see `protocol.md` → *Verifying the 402 attestation*). **None of these are recoverable by retrying Phase 2 — do not sign.**
+
+| Symptom | Cause / fix |
+|---|---|
+| Header missing on a 402 | Either something between you and the gateway strips response headers (corporate proxy, CDN "optimisation"), or the 402 did not come from Cryptorefills. Reject it. Connect directly to the origin over TLS and retry Phase 1; if it is still missing, stop and report. |
+| `pr_sha256` mismatch | The `PAYMENT-REQUIRED` value was altered in transit, or you hashed re-serialised JSON instead of the raw header string. Hash the exact header string (ASCII) as received; if it still mismatches, the response was tampered with — reject. |
+| `iss` mismatch (`unexpected "iss" claim value`) | You are not talking to the origin you think you are (proxy, clone / typo-squat host, wrong `ORIGIN` constant). `iss` must equal the origin you POSTed to — `https://x402.cryptorefills.com` or `https://solana.x402.cryptorefills.com`, no port, no path. |
+| `sid` mismatch | `X-Session-Id` and the signature come from different responses — you mixed headers from two Phase-1 calls. Use the headers of one response. |
+| Unknown `kid` | Key rotation. Re-fetch `/.well-known/x402-jwks.json` once (bypass cache) and retry verification; if still unknown, reject. |
+| `alg` is not `ES256` | Reject. The gateway only ever signs with ES256; anything else (`none`, `HS256`, …) is an attack or a bug. |
+| `exp` in the past | The session (~60 s on Solana) expired while you were verifying. Restart from Phase 1. |
+| `jwks_uri` on a different origin than the manifest | Reject the manifest — the trust chain must stay inside one TLS origin. |
+
 ### Invalid Signature (Base)
 **Symptom**: 400 or 403 after submitting PAYMENT-SIGNATURE on Base
 **Causes and fixes**:
