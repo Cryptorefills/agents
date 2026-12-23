@@ -2,6 +2,8 @@
 
 All tools available on the Cryptorefills MCP server at `https://api.cryptorefills.com/mcp/http`.
 
+`validateOrder`, `createOrder` and `purchaseElicitation` need an API key, sent as `Authorization: Bearer <key>` (request it at https://www.cryptorefills.com/en/account/developers). Every other tool is open.
+
 ## Catalog Tools (read-only)
 
 ### searchProducts
@@ -156,6 +158,7 @@ createOrder(body={
 
 Returns:
 - `order_id` — UUID for tracking (use with `getOrderStatus`)
+- `order_token`: secret, needed by `getOrderStatus`
 - `wallet_address` — crypto address to send payment to
 - `coin_amount` — exact amount in payment currency
 - `qr_url` — URL to QR code image for wallet scanning
@@ -170,6 +173,7 @@ Poll order progress and retrieve delivery details.
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `order_id` | string | Yes | Order ID from `createOrder` |
+| `order_token` | string | Yes | Returned by `createOrder` or `purchaseElicitation` only; cannot be recovered |
 
 Returns:
 - `payment_state` — `WalletCreated` → `PaymentRequested` → `PaymentReceived` (or `Expired`)

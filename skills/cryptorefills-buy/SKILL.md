@@ -1,10 +1,10 @@
 ---
 name: cryptorefills-buy
-description: "Buy gift cards, top up phones, and get travel eSIMs with Bitcoin, Lightning, Ethereum, Solana, USDC, USDT, or 15+ other cryptos on Base, Polygon, Arbitrum, Tron, and more. No account or CLI install — MCP-native. 10,500+ brands, 180+ countries."
-compatibility: "Requires MCP client connected to https://api.cryptorefills.com/mcp/http. Header: User-Agent: Cryptorefills-MCP/1.0. Crypto wallet for payment. No account or API key needed."
+description: "Buy gift cards, top up phones, and get travel eSIMs with Bitcoin, Lightning, Ethereum, Solana, USDC, USDT, or 15+ other cryptos on Base, Polygon, Arbitrum, Tron, and more. MCP-native, no CLI install. Buying needs a free API key (approval required). 10,500+ brands, 180+ countries."
+compatibility: "Requires MCP client connected to https://api.cryptorefills.com/mcp/http. Header: User-Agent: Cryptorefills-MCP/1.0. Header for purchases: Authorization: Bearer <Cryptorefills MCP API key>. Crypto wallet for payment."
 metadata:
   author: cryptorefills
-  version: "1.2.0"
+  version: "1.3.0"
   homepage: "https://www.cryptorefills.com"
   repository: "https://github.com/cryptorefills/agents"
 ---
@@ -31,7 +31,7 @@ When the user needs autonomous wallet-based purchasing without human payment int
 - MCP client connected to `https://api.cryptorefills.com/mcp/http`
 - Required header: `User-Agent: Cryptorefills-MCP/1.0`
 - Crypto wallet for payment
-- No Cryptorefills account or API key needed
+- A Cryptorefills MCP API key for the purchase tools (see below)
 
 To configure the MCP connection in Claude Code:
 ```json
@@ -39,11 +39,42 @@ To configure the MCP connection in Claude Code:
   "mcpServers": {
     "cryptorefills": {
       "url": "https://api.cryptorefills.com/mcp/http",
-      "headers": { "User-Agent": "Cryptorefills-MCP/1.0" }
+      "headers": {
+        "User-Agent": "Cryptorefills-MCP/1.0",
+        "Authorization": "Bearer ${CRYPTOREFILLS_MCP_KEY}"
+      }
     }
   }
 }
 ```
+
+## API Key for Purchases
+
+Browsing is open. Buying over MCP (`validateOrder`, `createOrder`, `purchaseElicitation`) needs an API key:
+
+1. Sign in at https://www.cryptorefills.com/en/account/developers and request MCP access: who you are, your website, what you are building.
+2. Cryptorefills reviews the request. The answer appears on the same page.
+3. Once approved, create a key. It starts with `cr_mcp_` and is shown once. Up to 5 active keys, each revocable.
+4. Send it on every request as the HTTP header `Authorization: Bearer <key>`.
+
+Rules:
+
+- Never put the key in a URL, a prompt, a tool argument, or public code.
+- The limit is 60 purchase calls per minute per account.
+- Coupon codes are not accepted over MCP. Redeem them on the website.
+- `getOrderStatus` needs no key, only `order_id` and `order_token`.
+- Clients that can only sign in with OAuth and cannot send a custom header (claude.ai on the web, ChatGPT connectors) can browse but not buy. Use a client that sets headers, such as Claude Code or Cursor, or use **cryptorefills-x402**, which needs no key.
+
+### If a tool answers with an access error
+
+The tool result has `isError: true` and a JSON text with `code`, `error`, `fix`, `message_for_human` and `registration_url`.
+
+| `code` | What to do |
+|--------|------------|
+| `mcp_key_required` | The integration has no key. Stop, do not retry, and give the user `message_for_human`. |
+| `mcp_key_invalid` | HTTP 401. The key is mistyped or revoked, or access was suspended. Ask the user to check it at `registration_url`. |
+| `mcp_rate_limited` | Wait one minute, then retry. |
+| `mcp_key_check_unavailable` | Temporary. Retry in a minute. |
 
 ## Spending Safeguards
 
@@ -107,7 +138,7 @@ validateOrder(body={
   deliveries: [{
     denomination: "25 USD",
     brand_name: "Steam",
-    beneficiary_account: "user@example.com",
+    beneficiary_account: "<real email address of the recipient>",
     country_code: "US"
   }]
 })
@@ -128,29 +159,31 @@ Key fields:
 | SOL | `Solana` |
 - `deliveries[].denomination` — for fixed products: exact string from `listProductsForCountry` (e.g., `"25 USD"`). For range products: the literal string `"range"` (plus `product_value` with the desired amount)
 - `deliveries[].brand_name` — exact brand name from `listBrands`
-- `deliveries[].beneficiary_account` — email for gift cards/eSIMs, E.164 phone for mobile recharge
+- `deliveries[].beneficiary_account` — email for gift cards/eSIMs, E.164 phone for mobile recharge. Reserved or test email domains (example.com, .test, .invalid, ...) are rejected: ask the user for their real email address.
 - `deliveries[].country_code` — uppercase Alpha-2
 
 Catches errors early: invalid phone, out-of-range amount, unavailable product, minimum order amount.
 
 ### 4. Create Order
 
-Same `body` schema as `validateOrder`, plus `user.email` is required.
+Same `body` schema as `validateOrder`, plus `user.email` is required. It must be the buyer's real email: reserved or test domains (example.com, .test, .invalid, ...) are rejected, so ask the user.
 
 ```
 createOrder(body={
-  user: {email: "buyer@example.com"},
+  user: {email: "<real email address of the buyer>"},
   payment: {type: "via", payment_via: "USER_WALLET", coin: "BTC", network: "Mainnet"},
   deliveries: [{
     denomination: "25 USD",
     brand_name: "Steam",
-    beneficiary_account: "user@example.com",
+    beneficiary_account: "<real email address of the recipient>",
     country_code: "US"
   }]
 })
 ```
 
-Returns: `order_id`, `wallet_address`, `coin_amount`, `qr_url`, `qr_text` (payment URI), `payment_state`, `order_state`.
+Returns: `order_id`, `order_token`, `wallet_address`, `coin_amount`, `qr_url`, `qr_text` (payment URI), `payment_state`, `order_state`.
+
+**Keep `order_token`.** It is returned only by `createOrder`, cannot be recovered, and `getOrderStatus` requires it together with `order_id`. Treat it as a secret: do not show it to the user or put it in logs.
 
 **Presenting payment to the user**: In text-only environments, present the `qr_text` payment URI (e.g., `bitcoin:3EFu...?amount=0.00038`) — wallets can parse it directly. In rich environments, link to or render the `qr_url` image.
 
@@ -158,7 +191,7 @@ Returns: `order_id`, `wallet_address`, `coin_amount`, `qr_url`, `qr_text` (payme
 
 ### 5. Track Order
 
-Poll `getOrderStatus` with the order ID.
+Poll `getOrderStatus` with the `order_id` and the `order_token` from `createOrder`. A missing or wrong token returns the error `order_token required`.
 
 - **Poll interval**: Every 30 seconds
 - **Payment states**: `WalletCreated` → `PaymentRequested` → `PaymentReceived` (or `Expired`)
@@ -187,18 +220,18 @@ When order state is `Done`:
 
 3. validateOrder(body={
      payment: {type: "via", payment_via: "USER_WALLET", coin: "BTC", network: "Mainnet"},
-     deliveries: [{denomination: "25 USD", brand_name: "Steam", beneficiary_account: "gamer@email.com", country_code: "US"}]
+     deliveries: [{denomination: "25 USD", brand_name: "Steam", beneficiary_account: "<real email address of the recipient>", country_code: "US"}]
    })
    → coin_amount: "0.00038", problems: [] (valid)
 
 4. createOrder(body={
-     user: {email: "buyer@email.com"},
+     user: {email: "<real email address of the buyer>"},
      payment: {type: "via", payment_via: "USER_WALLET", coin: "BTC", network: "Mainnet"},
-     deliveries: [{denomination: "25 USD", brand_name: "Steam", beneficiary_account: "gamer@email.com", country_code: "US"}]
+     deliveries: [{denomination: "25 USD", brand_name: "Steam", beneficiary_account: "<real email address of the recipient>", country_code: "US"}]
    })
-   → order_id: "e054...", wallet_address: "3EFu...", coin_amount: "0.00038", qr_text: "bitcoin:3EFu...?amount=0.00038"
+   → order_id: "e054...", order_token: "Qm9...", wallet_address: "3EFu...", coin_amount: "0.00038", qr_text: "bitcoin:3EFu...?amount=0.00038"
 
-5. getOrderStatus(order_id="e054...")
+5. getOrderStatus(order_id="e054...", order_token="Qm9...")
    → payment_state: "PaymentRequested", order_state: "WaitingForPayment"
 ```
 
@@ -213,15 +246,15 @@ When order state is `Done`:
 
 3. validateOrder(body={
      payment: {type: "via", payment_via: "USER_WALLET", coin: "USDC", network: "Base"},
-     deliveries: [{denomination: "range", brand_name: "Amazon.com", beneficiary_account: "user@email.com", country_code: "US", product_value: "50"}]
+     deliveries: [{denomination: "range", brand_name: "Amazon.com", beneficiary_account: "<real email address of the recipient>", country_code: "US", product_value: "50"}]
    })
    → coin_amount: "51.08", problems: [] (valid)
    → Note: denomination is "range" (literal string), product_value is "50" (desired amount)
 
 4. createOrder(body={
-     user: {email: "buyer@email.com"},
+     user: {email: "<real email address of the buyer>"},
      payment: {type: "via", payment_via: "USER_WALLET", coin: "USDC", network: "Base"},
-     deliveries: [{denomination: "range", brand_name: "Amazon.com", beneficiary_account: "user@email.com", country_code: "US", product_value: "50"}]
+     deliveries: [{denomination: "range", brand_name: "Amazon.com", beneficiary_account: "<real email address of the recipient>", country_code: "US", product_value: "50"}]
    })
    → order_id, wallet_address (USDC on Base), coin_amount: "51.08"
 ```
@@ -242,7 +275,7 @@ When order state is `Done`:
    → Note: beneficiary_account is the E.164 phone number (not email)
 
 4. createOrder(body={
-     user: {email: "buyer@email.com"},
+     user: {email: "<real email address of the buyer>"},
      payment: {type: "via", payment_via: "USER_WALLET", coin: "USDC", network: "Base"},
      deliveries: [{denomination: "15 BRL", brand_name: "Claro Credits", beneficiary_account: "+5511999887766", country_code: "BR"}]
    })
@@ -260,14 +293,14 @@ When order state is `Done`:
 
 3. validateOrder(body={
      payment: {type: "via", payment_via: "USER_WALLET", coin: "ETH", network: "ETH Mainnet"},
-     deliveries: [{denomination: "1 GB 7 days", brand_name: "eSIM", beneficiary_account: "traveler@email.com", country_code: "IT"}]
+     deliveries: [{denomination: "1 GB 7 days", brand_name: "eSIM", beneficiary_account: "<real email address of the recipient>", country_code: "IT"}]
    })
    → Note: denomination is "1 GB 7 days" (exact string from listProductsForCountry), beneficiary is email
 
 4. createOrder(body={
-     user: {email: "buyer@email.com"},
+     user: {email: "<real email address of the buyer>"},
      payment: {type: "via", payment_via: "USER_WALLET", coin: "ETH", network: "ETH Mainnet"},
-     deliveries: [{denomination: "1 GB 7 days", brand_name: "eSIM", beneficiary_account: "traveler@email.com", country_code: "IT"}]
+     deliveries: [{denomination: "1 GB 7 days", brand_name: "eSIM", beneficiary_account: "<real email address of the recipient>", country_code: "IT"}]
    })
    → order_id, wallet_address (ETH), coin_amount, qr_text
 ```

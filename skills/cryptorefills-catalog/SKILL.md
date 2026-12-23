@@ -1,10 +1,10 @@
 ---
 name: cryptorefills-catalog
-description: "Search gift cards, mobile top-ups, and eSIMs purchasable with Bitcoin, Ethereum, Solana, USDC, USDT, and 15+ cryptos. 10,500+ brands across 180+ countries via MCP — browse by brand, country, or category in 10 languages. No account needed."
-compatibility: "Requires MCP client capable of connecting to https://api.cryptorefills.com/mcp/http. No API key or account needed. Header: User-Agent: Cryptorefills-MCP/1.0"
+description: "Search gift cards, mobile top-ups, and eSIMs purchasable with Bitcoin, Ethereum, Solana, USDC, USDT, and 15+ cryptos. 10,500+ brands across 180+ countries via MCP — browse by brand, country, or category in 10 languages. No account needed to browse."
+compatibility: "Requires MCP client capable of connecting to https://api.cryptorefills.com/mcp/http. No API key or account needed for the catalogue tools (buying over MCP needs a key, see cryptorefills-buy). Header: User-Agent: Cryptorefills-MCP/1.0"
 metadata:
   author: cryptorefills
-  version: "1.2.0"
+  version: "1.3.0"
   homepage: "https://www.cryptorefills.com"
   repository: "https://github.com/cryptorefills/agents"
 ---
@@ -14,7 +14,7 @@ metadata:
 Read-only product discovery. Use this skill when users want to explore, search, compare, or learn about products available on Cryptorefills.
 
 **For purchasing**, follow the instructions in:
-- **cryptorefills-buy** — guided MCP purchase workflow with all crypto payment methods
+- **cryptorefills-buy** — guided MCP purchase workflow with all crypto payment methods (needs a free API key)
 - **cryptorefills-x402** — autonomous agent commerce with USDC on Base (no account needed)
 
 When the user's intent shifts from browsing to buying, stop using this skill's tools and switch to the instructions in the appropriate purchase skill above.

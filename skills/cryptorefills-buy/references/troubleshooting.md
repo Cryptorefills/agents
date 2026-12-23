@@ -76,6 +76,10 @@ Common errors and fixes for Cryptorefills MCP purchases.
 
 ## MCP Connection Errors
 
+### API Key Missing or Not Valid
+**Error**: `mcp_key_required`, `mcp_key_invalid` (HTTP 401)
+**Fix**: Purchases need `Authorization: Bearer <key>`. Request access or check your keys at https://www.cryptorefills.com/en/account/developers. Do not retry without changing the key.
+
 ### Missing User-Agent Header
 **Error**: Request rejected
 **Fix**: Ensure `User-Agent: Cryptorefills-MCP/1.0` header is set. In Claude Code MCP settings:
