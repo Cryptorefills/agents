@@ -1,6 +1,6 @@
 # Cryptorefills Agent Skills
 
-AI agent commerce: buy gift cards, top up phones, and get travel eSIMs with Bitcoin, ETH, SOL, USDC, USDT, Litecoin, Dogecoin, and 15+ cryptos on Solana, Ethereum, Base, Polygon, Arbitrum, Tron, and more. No CLI install. Browse over MCP without an account, buy over MCP with a free API key, or let your agent pay autonomously with x402, which needs neither.
+AI agent commerce: buy gift cards, top up phones, and get travel eSIMs with Bitcoin, ETH, SOL, USDC, USDT, Litecoin, Dogecoin, and 15+ cryptos on Solana, Ethereum, Base, Polygon, Arbitrum, Tron, and more. No CLI install. Browse over MCP without an account, buy over MCP with a free API key.
 
 | | |
 |---|---|
@@ -8,7 +8,7 @@ AI agent commerce: buy gift cards, top up phones, and get travel eSIMs with Bitc
 | **Brands** | 10,500+ |
 | **Countries** | 180+ |
 | **Languages** | 10 |
-| **Setup** | No npm install. MCP purchases need a [free API key](https://www.cryptorefills.com/en/account/developers); browsing and x402 need none |
+| **Setup** | No npm install. MCP purchases need a [free API key](https://www.cryptorefills.com/en/account/developers); browsing needs none |
 | **Plugin format** | [Claude Code / Cowork](https://docs.claude.com/en/docs/claude-code/plugins) |
 | **Spec** | [Agent Skills](https://agentskills.io/specification) |
 

@@ -63,11 +63,11 @@ Rules:
 - The limit is 60 purchase calls per minute per account.
 - Coupon codes are not accepted over MCP. Redeem them on the website.
 - `getOrderStatus` needs no key, only `order_id` and `order_token`.
-- Clients that can only sign in with OAuth and cannot send a custom header (claude.ai on the web, ChatGPT connectors) can browse but not buy. Use a client that sets headers, such as Claude Code or Cursor, or use **cryptorefills-x402**, which needs no key.
+- Clients that can only sign in with OAuth and cannot send a custom header (claude.ai on the web, ChatGPT connectors) can browse but not buy. Use a client that sets headers, such as Claude Code or Cursor.
 
 ### If a tool answers with an access error
 
-The tool result has `isError: true` and a JSON text with `code`, `error`, `fix`, `message_for_human` and `registration_url`.
+The tool result has `isError: true` and a JSON text with `code`, `error`, `fix`, `message_for_human` and `registration_url`. A key that is sent but not valid is refused earlier, on every MCP call including the catalogue: HTTP 401 with a JSON-RPC error that carries the same fields in `error.data`.
 
 | `code` | What to do |
 |--------|------------|
