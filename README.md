@@ -1,6 +1,6 @@
 # Cryptorefills Agent Skills
 
-AI agent commerce: buy gift cards, top up phones, and get travel eSIMs with Bitcoin, ETH, SOL, USDC, USDT, Litecoin, Dogecoin, and 15+ cryptos on Solana, Ethereum, Base, Polygon, Arbitrum, Tron, and more. **No account, no CLI install, no API key** — connect via MCP or let your agent pay autonomously with x402.
+AI agent commerce: buy gift cards, top up phones, and get travel eSIMs with Bitcoin, ETH, SOL, USDC, USDT, Litecoin, Dogecoin, and 15+ cryptos on Solana, Ethereum, Base, Polygon, Arbitrum, Tron, and more. No CLI install. Browse over MCP without an account, buy over MCP with a free API key.
 
 | | |
 |---|---|
@@ -8,7 +8,7 @@ AI agent commerce: buy gift cards, top up phones, and get travel eSIMs with Bitc
 | **Brands** | 10,500+ |
 | **Countries** | 180+ |
 | **Languages** | 10 |
-| **Setup** | Zero — no account, no npm install, no API key |
+| **Setup** | No npm install. MCP purchases need a [free API key](https://www.cryptorefills.com/en/account/developers); browsing needs none |
 | **Plugin format** | [Claude Code / Cowork](https://docs.claude.com/en/docs/claude-code/plugins) |
 | **Spec** | [Agent Skills](https://agentskills.io/specification) |
 
@@ -40,7 +40,7 @@ Settings > Plugins > Add marketplace `cryptorefills/agents` > Install **cryptore
 | Skill | Description |
 |-------|-------------|
 | **cryptorefills-catalog** | Search and explore 10,500+ gift cards, mobile top-ups, and eSIMs across 180+ countries via MCP. Multi-language, real-time pricing, no account required. |
-| **cryptorefills-buy** | Full purchase workflow via MCP — interactive guided elicitation, fixed and range-based pricing, multi-product orders, all crypto payment methods. No CLI install needed. |
+| **cryptorefills-buy** | Full purchase workflow via MCP — interactive guided elicitation, fixed and range-based pricing, multi-product orders, all crypto payment methods. No CLI install. Needs a free API key. |
 | **cryptorefills-x402** | Autonomous agent commerce via [x402 protocol](https://docs.x402.org/). Two settlement rails: USDC on Base (EIP-3009) or USDC SPL on Solana mainnet (partial-signed v0 transaction). No account, no OAuth, no API key, and no native gas needed on either rail. For AI agents with a Base or Solana wallet. |
 
 ## How It Works
@@ -60,7 +60,34 @@ Settings > Plugins > Add marketplace `cryptorefills/agents` > Install **cryptore
 ```
 URL: https://api.cryptorefills.com/mcp/http
 Header: User-Agent: Cryptorefills-MCP/1.0
+Header for purchases: Authorization: Bearer <key>
 ```
+
+### API key for purchases
+
+The catalogue tools and `getOrderStatus` are open. `validateOrder`, `createOrder` and `purchaseElicitation` need a key:
+
+1. Sign in at https://www.cryptorefills.com/en/account/developers and request MCP access.
+2. Cryptorefills reviews the request. The answer appears on the same page.
+3. Create a key (`cr_mcp_...`, shown once) and add it to your MCP client:
+
+```json
+{
+  "mcpServers": {
+    "cryptorefills": {
+      "url": "https://api.cryptorefills.com/mcp/http",
+      "headers": {
+        "User-Agent": "Cryptorefills-MCP/1.0",
+        "Authorization": "Bearer ${CRYPTOREFILLS_MCP_KEY}"
+      }
+    }
+  }
+}
+```
+
+**Already integrated?** Without a key, the purchase tools answer with `isError: true` and the code `mcp_key_required`. Add the header above; nothing else changes.
+
+Never put the key in a URL, a prompt or public code. The full list of error codes is in the [buy skill](skills/cryptorefills-buy/SKILL.md).
 
 ## x402 Endpoints
 
