@@ -43,7 +43,6 @@
         "dogecoin",
         "ton",
         "sui",
-        "no-api-key",
         "global"
       ],
       "category": "commerce"
